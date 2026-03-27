@@ -1,13 +1,17 @@
 -- TeleportLoop LocalScript
 -- Place inside StarterPlayerScripts
 -- K = toggle loop | ' = destroy script + GUI entirely
+-- Mode C:    TP loc1 → press C → 2s → TP loc2 → 5s  → loop
+-- Mode J:    TP loc1 → press J → 1s → TP loc2 → 20s → loop
+-- Mode BOTH: TP loc1 → press J → 1s → TP loc2 → 9s
+--            TP loc1 → press C → 1s → TP loc2 → 9s  → loop
 
-local Players = game:GetService("Players")
+local Players         = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
+local TweenService    = game:GetService("TweenService")
 
 local TOGGLE_KEY  = Enum.KeyCode.K
-local DESTROY_KEY = Enum.KeyCode.Quote  -- the ' key
+local DESTROY_KEY = Enum.KeyCode.Quote
 
 local CFrame1 = CFrame.new(
 	57.7528305, 0.578745723, 1820.71851,
@@ -23,9 +27,10 @@ local CFrame2 = CFrame.new(
 	0.16297254, 2.73285661e-09, 0.986630619
 )
 
-local looping = false
+local looping    = false
 local loopThread = nil
-local player = Players.LocalPlayer
+local mode       = "C"
+local player     = Players.LocalPlayer
 
 -- ─── GUI ────────────────────────────────────────────────────────────────────
 
@@ -36,7 +41,7 @@ screenGui.IgnoreGuiInset = true
 screenGui.Parent = player:WaitForChild("PlayerGui")
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 210, 0, 90)
+frame.Size = UDim2.new(0, 210, 0, 122)
 frame.Position = UDim2.new(0, 20, 0, 80)
 frame.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
 frame.BorderSizePixel = 0
@@ -61,7 +66,7 @@ title.TextSize = 13
 title.Font = Enum.Font.GothamMedium
 title.TextXAlignment = Enum.TextXAlignment.Center
 
--- Trashcan button (top-right corner)
+-- Trashcan button
 local trashBtn = Instance.new("TextButton", frame)
 trashBtn.Size = UDim2.new(0, 26, 0, 26)
 trashBtn.Position = UDim2.new(1, -30, 0, 1)
@@ -70,15 +75,12 @@ trashBtn.BorderSizePixel = 0
 trashBtn.Text = ""
 trashBtn.AutoButtonColor = false
 trashBtn.ZIndex = 5
-
 Instance.new("UICorner", trashBtn).CornerRadius = UDim.new(0, 6)
 
 local trashStroke = Instance.new("UIStroke", trashBtn)
 trashStroke.Color = Color3.fromRGB(140, 50, 60)
 trashStroke.Thickness = 1
 
--- Trashcan SVG-style icon drawn with Frames
--- Lid
 local lid = Instance.new("Frame", trashBtn)
 lid.Size = UDim2.new(0, 14, 0, 2)
 lid.Position = UDim2.new(0.5, -7, 0, 5)
@@ -93,17 +95,15 @@ lidHandle.BackgroundColor3 = Color3.fromRGB(220, 80, 90)
 lidHandle.BorderSizePixel = 0
 Instance.new("UICorner", lidHandle).CornerRadius = UDim.new(0, 1)
 
--- Body
-local body = Instance.new("Frame", trashBtn)
-body.Size = UDim2.new(0, 12, 0, 11)
-body.Position = UDim2.new(0.5, -6, 0, 9)
-body.BackgroundColor3 = Color3.fromRGB(220, 80, 90)
-body.BorderSizePixel = 0
-Instance.new("UICorner", body).CornerRadius = UDim.new(0, 2)
+local trashBody = Instance.new("Frame", trashBtn)
+trashBody.Size = UDim2.new(0, 12, 0, 11)
+trashBody.Position = UDim2.new(0.5, -6, 0, 9)
+trashBody.BackgroundColor3 = Color3.fromRGB(220, 80, 90)
+trashBody.BorderSizePixel = 0
+Instance.new("UICorner", trashBody).CornerRadius = UDim.new(0, 2)
 
--- Lines on body
 for i = 0, 2 do
-	local line = Instance.new("Frame", body)
+	local line = Instance.new("Frame", trashBody)
 	line.Size = UDim2.new(0, 2, 1, -4)
 	line.Position = UDim2.new(0, 2 + i * 4, 0, 2)
 	line.BackgroundColor3 = Color3.fromRGB(35, 20, 22)
@@ -111,7 +111,6 @@ for i = 0, 2 do
 	Instance.new("UICorner", line).CornerRadius = UDim.new(0, 1)
 end
 
--- Keybind hint label under icon
 local trashHint = Instance.new("TextLabel", trashBtn)
 trashHint.Size = UDim2.new(1, 0, 0, 8)
 trashHint.Position = UDim2.new(0, 0, 1, 1)
@@ -121,7 +120,7 @@ trashHint.TextColor3 = Color3.fromRGB(140, 50, 60)
 trashHint.TextSize = 7
 trashHint.Font = Enum.Font.Gotham
 
--- Status
+-- Status label
 local statusLabel = Instance.new("TextLabel", frame)
 statusLabel.Size = UDim2.new(1, -16, 0, 18)
 statusLabel.Position = UDim2.new(0, 8, 0, 28)
@@ -132,17 +131,64 @@ statusLabel.TextSize = 12
 statusLabel.Font = Enum.Font.Gotham
 statusLabel.TextXAlignment = Enum.TextXAlignment.Left
 
+-- ─── MODE SELECTOR (3 buttons: C / J / BOTH) ────────────────────────────────
+
+local selectorBg = Instance.new("Frame", frame)
+selectorBg.Size = UDim2.new(1, -16, 0, 26)
+selectorBg.Position = UDim2.new(0, 8, 0, 48)
+selectorBg.BackgroundColor3 = Color3.fromRGB(13, 13, 18)
+selectorBg.BorderSizePixel = 0
+Instance.new("UICorner", selectorBg).CornerRadius = UDim.new(0, 7)
+
+local selStroke = Instance.new("UIStroke", selectorBg)
+selStroke.Color = Color3.fromRGB(50, 50, 70)
+selStroke.Thickness = 1
+
+local W = 1/3
+
+local btnC = Instance.new("TextButton", selectorBg)
+btnC.Size = UDim2.new(W, -2, 1, -4)
+btnC.Position = UDim2.new(0, 2, 0, 2)
+btnC.BackgroundColor3 = Color3.fromRGB(60, 50, 110)
+btnC.BorderSizePixel = 0
+btnC.Text = "C"
+btnC.TextColor3 = Color3.fromRGB(210, 200, 255)
+btnC.TextSize = 12
+btnC.Font = Enum.Font.GothamMedium
+Instance.new("UICorner", btnC).CornerRadius = UDim.new(0, 5)
+
+local btnJ = Instance.new("TextButton", selectorBg)
+btnJ.Size = UDim2.new(W, -2, 1, -4)
+btnJ.Position = UDim2.new(W, 0, 0, 2)
+btnJ.BackgroundColor3 = Color3.fromRGB(30, 30, 42)
+btnJ.BorderSizePixel = 0
+btnJ.Text = "J"
+btnJ.TextColor3 = Color3.fromRGB(100, 100, 130)
+btnJ.TextSize = 12
+btnJ.Font = Enum.Font.GothamMedium
+Instance.new("UICorner", btnJ).CornerRadius = UDim.new(0, 5)
+
+local btnBoth = Instance.new("TextButton", selectorBg)
+btnBoth.Size = UDim2.new(W, -2, 1, -4)
+btnBoth.Position = UDim2.new(W * 2, 0, 0, 2)
+btnBoth.BackgroundColor3 = Color3.fromRGB(30, 30, 42)
+btnBoth.BorderSizePixel = 0
+btnBoth.Text = "BOTH"
+btnBoth.TextColor3 = Color3.fromRGB(100, 100, 130)
+btnBoth.TextSize = 11
+btnBoth.Font = Enum.Font.GothamMedium
+Instance.new("UICorner", btnBoth).CornerRadius = UDim.new(0, 5)
+
 -- Toggle button
 local button = Instance.new("TextButton", frame)
 button.Size = UDim2.new(1, -16, 0, 30)
-button.Position = UDim2.new(0, 8, 0, 52)
+button.Position = UDim2.new(0, 8, 0, 84)
 button.BackgroundColor3 = Color3.fromRGB(60, 50, 100)
 button.BorderSizePixel = 0
 button.Text = "START  [K]"
 button.TextColor3 = Color3.fromRGB(210, 200, 255)
 button.TextSize = 13
 button.Font = Enum.Font.GothamMedium
-
 Instance.new("UICorner", button).CornerRadius = UDim.new(0, 7)
 
 local btnStroke = Instance.new("UIStroke", button)
@@ -151,9 +197,28 @@ btnStroke.Thickness = 1.2
 
 -- ─── GUI STATE ──────────────────────────────────────────────────────────────
 
+local ON_COL  = Color3.fromRGB(60, 50, 110)
+local ON_TXT  = Color3.fromRGB(210, 200, 255)
+local OFF_COL = Color3.fromRGB(30, 30, 42)
+local OFF_TXT = Color3.fromRGB(100, 100, 130)
+
+local modeBtns = { C = btnC, J = btnJ, BOTH = btnBoth }
+
+local function updateModeButtons()
+	for m, btn in pairs(modeBtns) do
+		if m == mode then
+			btn.BackgroundColor3 = ON_COL
+			btn.TextColor3 = ON_TXT
+		else
+			btn.BackgroundColor3 = OFF_COL
+			btn.TextColor3 = OFF_TXT
+		end
+	end
+end
+
 local function setGuiActive(active)
 	if active then
-		statusLabel.Text = "● RUNNING"
+		statusLabel.Text = "● RUNNING  [" .. mode .. "]"
 		statusLabel.TextColor3 = Color3.fromRGB(80, 220, 130)
 		button.Text = "STOP  [K]"
 		button.BackgroundColor3 = Color3.fromRGB(90, 25, 35)
@@ -178,22 +243,15 @@ local destroyed = false
 local function destroyAll()
 	if destroyed then return end
 	destroyed = true
-
-	-- Stop loop cleanly first
 	looping = false
 	if loopThread then
 		task.cancel(loopThread)
 		loopThread = nil
 	end
-
-	-- Wipe the GUI
 	if screenGui and screenGui.Parent then
 		screenGui:Destroy()
 	end
-
-	-- Kill this script
 	script:Destroy()
-
 	print("[TeleportLoop] Destroyed")
 end
 
@@ -204,51 +262,164 @@ local function getHRP()
 	return char:WaitForChild("HumanoidRootPart")
 end
 
-local function pressC()
+local function pressKey(key)
 	local ok, VIM = pcall(function()
 		return game:GetService("VirtualInputManager")
 	end)
 	if ok and VIM then
-		VIM:SendKeyEvent(true, Enum.KeyCode.C, false, game)
+		VIM:SendKeyEvent(true, key, false, game)
 		task.wait(0.05)
-		VIM:SendKeyEvent(false, Enum.KeyCode.C, false, game)
+		VIM:SendKeyEvent(false, key, false, game)
 	else
 		warn("[TeleportLoop] VirtualInputManager unavailable")
 	end
 end
 
-local function runLoop()
+-- Mode C: TP loc1 → press C → 2s → TP loc2 → 5s → repeat
+local function runLoopC()
 	while looping do
 		local hrp = getHRP()
 		if not hrp then break end
 		hrp.CFrame = CFrame1
-		print("[TeleportLoop] Teleported to Location 1")
+		print("[TeleportLoop][C] Teleported to Location 1")
 
 		task.wait(0.3)
 		if not looping then break end
 
-		pressC()
-		print("[TeleportLoop] Pressed C")
+		pressKey(Enum.KeyCode.C)
+		print("[TeleportLoop][C] Pressed C")
 
-		task.wait(3)
+		task.wait(2)
 		if not looping then break end
 
 		hrp = getHRP()
 		if not hrp then break end
 		hrp.CFrame = CFrame2
-		print("[TeleportLoop] Teleported to Location 2")
+		print("[TeleportLoop][C] Teleported to Location 2")
 
-		task.wait(4)
+		task.wait(5)
 	end
-	print("[TeleportLoop] Loop ended")
+	print("[TeleportLoop][C] Loop ended")
+end
+
+-- Mode J: TP loc1 → press J → 1s → TP loc2 → 20s → repeat
+local function runLoopJ()
+	while looping do
+		local hrp = getHRP()
+		if not hrp then break end
+		hrp.CFrame = CFrame1
+		print("[TeleportLoop][J] Teleported to Location 1")
+
+		task.wait(0.3)
+		if not looping then break end
+
+		pressKey(Enum.KeyCode.J)
+		print("[TeleportLoop][J] Pressed J")
+
+		task.wait(1)
+		if not looping then break end
+
+		hrp = getHRP()
+		if not hrp then break end
+		hrp.CFrame = CFrame2
+		print("[TeleportLoop][J] Teleported to Location 2")
+
+		task.wait(20)
+	end
+	print("[TeleportLoop][J] Loop ended")
+end
+
+-- Mode BOTH:
+--   TP loc1 → J → 1s → TP loc2 → 7s
+--   TP loc1 → C → 2s → TP loc2 → 5s
+--   TP loc1 → C → 2s → TP loc2 → 5s → repeat
+local function runLoopBoth()
+	while looping do
+		local hrp
+
+		-- J round
+		hrp = getHRP()
+		if not hrp then break end
+		hrp.CFrame = CFrame1
+		print("[TeleportLoop][BOTH] Teleported to Location 1 (J)")
+
+		task.wait(0.3)
+		if not looping then break end
+
+		pressKey(Enum.KeyCode.J)
+		print("[TeleportLoop][BOTH] Pressed J")
+
+		task.wait(1)
+		if not looping then break end
+
+		hrp = getHRP()
+		if not hrp then break end
+		hrp.CFrame = CFrame2
+		print("[TeleportLoop][BOTH] Teleported to Location 2 (after J)")
+
+		task.wait(7)
+		if not looping then break end
+
+		-- C round 1
+		hrp = getHRP()
+		if not hrp then break end
+		hrp.CFrame = CFrame1
+		print("[TeleportLoop][BOTH] Teleported to Location 1 (C #1)")
+
+		task.wait(0.3)
+		if not looping then break end
+
+		pressKey(Enum.KeyCode.C)
+		print("[TeleportLoop][BOTH] Pressed C (#1)")
+
+		task.wait(2)
+		if not looping then break end
+
+		hrp = getHRP()
+		if not hrp then break end
+		hrp.CFrame = CFrame2
+		print("[TeleportLoop][BOTH] Teleported to Location 2 (after C #1)")
+
+		task.wait(5)
+		if not looping then break end
+
+		-- C round 2
+		hrp = getHRP()
+		if not hrp then break end
+		hrp.CFrame = CFrame1
+		print("[TeleportLoop][BOTH] Teleported to Location 1 (C #2)")
+
+		task.wait(0.3)
+		if not looping then break end
+
+		pressKey(Enum.KeyCode.C)
+		print("[TeleportLoop][BOTH] Pressed C (#2)")
+
+		task.wait(2)
+		if not looping then break end
+
+		hrp = getHRP()
+		if not hrp then break end
+		hrp.CFrame = CFrame2
+		print("[TeleportLoop][BOTH] Teleported to Location 2 (after C #2)")
+
+		task.wait(5)
+	end
+	print("[TeleportLoop][BOTH] Loop ended")
 end
 
 local function startLoop()
 	if looping then return end
 	looping = true
 	setGuiActive(true)
-	loopThread = task.spawn(runLoop)
-	print("[TeleportLoop] Started")
+	if mode == "C" then
+		loopThread = task.spawn(runLoopC)
+	elseif mode == "J" then
+		loopThread = task.spawn(runLoopJ)
+	else
+		loopThread = task.spawn(runLoopBoth)
+	end
+	print("[TeleportLoop] Started — Mode:", mode)
 end
 
 local function stopLoop()
@@ -266,35 +437,44 @@ local function toggle()
 	if looping then stopLoop() else startLoop() end
 end
 
--- ─── INPUT ──────────────────────────────────────────────────────────────────
+-- ─── EVENTS ─────────────────────────────────────────────────────────────────
+
+btnC.MouseButton1Click:Connect(function()
+	if looping then return end
+	mode = "C"
+	updateModeButtons()
+end)
+
+btnJ.MouseButton1Click:Connect(function()
+	if looping then return end
+	mode = "J"
+	updateModeButtons()
+end)
+
+btnBoth.MouseButton1Click:Connect(function()
+	if looping then return end
+	mode = "BOTH"
+	updateModeButtons()
+end)
 
 button.MouseButton1Click:Connect(toggle)
-
 trashBtn.MouseButton1Click:Connect(destroyAll)
 
 trashBtn.MouseEnter:Connect(function()
-	TweenService:Create(trashBtn, TweenInfo.new(0.1), {
-		BackgroundColor3 = Color3.fromRGB(60, 25, 28)
-	}):Play()
+	TweenService:Create(trashBtn, TweenInfo.new(0.1), { BackgroundColor3 = Color3.fromRGB(60, 25, 28) }):Play()
 end)
 trashBtn.MouseLeave:Connect(function()
-	TweenService:Create(trashBtn, TweenInfo.new(0.1), {
-		BackgroundColor3 = Color3.fromRGB(35, 20, 22)
-	}):Play()
+	TweenService:Create(trashBtn, TweenInfo.new(0.1), { BackgroundColor3 = Color3.fromRGB(35, 20, 22) }):Play()
 end)
 
 button.MouseEnter:Connect(function()
 	TweenService:Create(button, TweenInfo.new(0.1), {
-		BackgroundColor3 = looping
-			and Color3.fromRGB(120, 35, 48)
-			or Color3.fromRGB(80, 68, 135)
+		BackgroundColor3 = looping and Color3.fromRGB(120, 35, 48) or Color3.fromRGB(80, 68, 135)
 	}):Play()
 end)
 button.MouseLeave:Connect(function()
 	TweenService:Create(button, TweenInfo.new(0.1), {
-		BackgroundColor3 = looping
-			and Color3.fromRGB(90, 25, 35)
-			or Color3.fromRGB(60, 50, 100)
+		BackgroundColor3 = looping and Color3.fromRGB(90, 25, 35) or Color3.fromRGB(60, 50, 100)
 	}):Play()
 end)
 
@@ -307,4 +487,5 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	end
 end)
 
-print("[TeleportLoop] Loaded — K to toggle | ' to destroy")
+updateModeButtons()
+print("[TeleportLoop] Loaded — K: toggle | ': destroy | select C / J / BOTH")
